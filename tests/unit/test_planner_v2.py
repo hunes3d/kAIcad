@@ -7,11 +7,18 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from kaicad.config.settings import Settings
-from kaicad.core.planner_v2 import KICAD_GRID_MM, _demo_plan, _snap_to_grid, plan_from_prompt
+from kaicad.core.planner_v2 import (
+    KICAD_GRID_MM,
+    _demo_plan,
+    _snap_to_grid,
+    plan_from_prompt,
+)
 from kaicad.schema.plan import Plan
 
 
-def planner_settings(api_key: str = "sk-test-key", model: str = "gpt-4o-mini") -> Settings:
+def planner_settings(
+    api_key: str = "sk-test-key", model: str = "gpt-4o-mini"
+) -> Settings:
     return Settings(
         openai_model=model,
         openai_temperature=0.0,
@@ -66,7 +73,10 @@ def test_demo_plan_is_available_only_as_explicit_demo_data():
     plan = _demo_plan()
 
     assert isinstance(plan, Plan)
-    assert {operation.ref for operation in plan.ops if hasattr(operation, "ref")} == {"R1", "D1"}
+    assert {operation.ref for operation in plan.ops if hasattr(operation, "ref")} == {
+        "R1",
+        "D1",
+    }
 
 
 def test_missing_api_key_produces_no_schematic_operations():
@@ -76,7 +86,10 @@ def test_missing_api_key_produces_no_schematic_operations():
 
 
 def test_settings_load_failure_produces_no_schematic_operations():
-    with patch("kaicad.core.planner_v2.Settings.load", side_effect=OSError("config unavailable")):
+    with patch(
+        "kaicad.core.planner_v2.Settings.load",
+        side_effect=OSError("config unavailable"),
+    ):
         result = plan_from_prompt("Add an LED")
 
     assert_planning_blocked(result, "settings could not be loaded")
@@ -109,7 +122,9 @@ def test_chat_completions_is_used_when_responses_api_fails():
         client = MagicMock()
         openai_client.return_value = client
         client.responses.create.side_effect = RuntimeError("endpoint unavailable")
-        client.chat.completions.create.return_value.choices[0].message.content = resistor_plan_json()
+        client.chat.completions.create.return_value.choices[
+            0
+        ].message.content = resistor_plan_json()
 
         result = plan_from_prompt("Add a resistor", settings=planner_settings())
 
@@ -122,7 +137,9 @@ def test_invalid_json_produces_no_schematic_operations():
         client = MagicMock()
         openai_client.return_value = client
         client.responses.create.side_effect = RuntimeError("endpoint unavailable")
-        client.chat.completions.create.return_value.choices[0].message.content = "not json"
+        client.chat.completions.create.return_value.choices[
+            0
+        ].message.content = "not json"
 
         result = plan_from_prompt("Add a resistor", settings=planner_settings())
 
@@ -178,7 +195,9 @@ def test_temperature_is_sent_to_chat_completions():
         client = MagicMock()
         openai_client.return_value = client
         client.responses.create.side_effect = RuntimeError("endpoint unavailable")
-        client.chat.completions.create.return_value.choices[0].message.content = resistor_plan_json()
+        client.chat.completions.create.return_value.choices[
+            0
+        ].message.content = resistor_plan_json()
 
         plan_from_prompt("Add a resistor", settings=settings)
 
