@@ -24,10 +24,20 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Lint maintained files
-        run: ruff check src/kaicad/core/planner.py tests/unit/test_planner.py
+        run: |
+          ruff check \
+            src/kaicad/core/planner.py \
+            src/kaicad/core/planner_v2.py \
+            tests/unit/test_planner.py \
+            tests/unit/test_planner_v2.py
 
       - name: Check formatting of maintained files
-        run: ruff format --check src/kaicad/core/planner.py tests/unit/test_planner.py
+        run: |
+          ruff format --check \
+            src/kaicad/core/planner.py \
+            src/kaicad/core/planner_v2.py \
+            tests/unit/test_planner.py \
+            tests/unit/test_planner_v2.py
 
   test:
     runs-on: ubuntu-latest
@@ -97,5 +107,5 @@ jobs:
           python -m venv /tmp/kaicad-wheel-test
           /tmp/kaicad-wheel-test/bin/pip install --upgrade pip
           /tmp/kaicad-wheel-test/bin/pip install dist/*.whl
-          /tmp/kaicad-wheel-test/bin/python -c "import kaicad.core.planner; import kaicad.ui.cli; import kaicad.ui.web.app"
+          /tmp/kaicad-wheel-test/bin/python -c "import kaicad.core.planner; import kaicad.core.planner_v2; import kaicad.ui.cli; import kaicad.ui.web.app"
           /tmp/kaicad-wheel-test/bin/kaicad-cli --help
