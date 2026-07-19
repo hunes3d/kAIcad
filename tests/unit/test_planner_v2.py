@@ -16,9 +16,7 @@ from kaicad.core.planner_v2 import (
 from kaicad.schema.plan import Plan
 
 
-def planner_settings(
-    api_key: str = "sk-test-key", model: str = "gpt-4o-mini"
-) -> Settings:
+def planner_settings(api_key: str = "sk-test-key", model: str = "gpt-4o-mini") -> Settings:
     return Settings(
         openai_model=model,
         openai_temperature=0.0,
@@ -49,8 +47,7 @@ def resistor_plan_json() -> str:
 def assert_planning_blocked(result, expected_message: str) -> None:
     assert result.plan.ops == []
     assert any(
-        diagnostic.severity == "error" and expected_message in diagnostic.message
-        for diagnostic in result.diagnostics
+        diagnostic.severity == "error" and expected_message in diagnostic.message for diagnostic in result.diagnostics
     )
 
 
@@ -122,9 +119,7 @@ def test_chat_completions_is_used_when_responses_api_fails():
         client = MagicMock()
         openai_client.return_value = client
         client.responses.create.side_effect = RuntimeError("endpoint unavailable")
-        client.chat.completions.create.return_value.choices[
-            0
-        ].message.content = resistor_plan_json()
+        client.chat.completions.create.return_value.choices[0].message.content = resistor_plan_json()
 
         result = plan_from_prompt("Add a resistor", settings=planner_settings())
 
@@ -137,9 +132,7 @@ def test_invalid_json_produces_no_schematic_operations():
         client = MagicMock()
         openai_client.return_value = client
         client.responses.create.side_effect = RuntimeError("endpoint unavailable")
-        client.chat.completions.create.return_value.choices[
-            0
-        ].message.content = "not json"
+        client.chat.completions.create.return_value.choices[0].message.content = "not json"
 
         result = plan_from_prompt("Add a resistor", settings=planner_settings())
 
@@ -195,9 +188,7 @@ def test_temperature_is_sent_to_chat_completions():
         client = MagicMock()
         openai_client.return_value = client
         client.responses.create.side_effect = RuntimeError("endpoint unavailable")
-        client.chat.completions.create.return_value.choices[
-            0
-        ].message.content = resistor_plan_json()
+        client.chat.completions.create.return_value.choices[0].message.content = resistor_plan_json()
 
         plan_from_prompt("Add a resistor", settings=settings)
 
