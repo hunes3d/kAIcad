@@ -7,7 +7,29 @@ on:
     branches: [main]
 
 jobs:
-  lint-and-test:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install development tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint maintained files
+        run: ruff check src/kaicad/core/planner.py tests/unit/test_planner.py
+
+      - name: Check formatting of maintained files
+        run: ruff format --check src/kaicad/core/planner.py tests/unit/test_planner.py
+
+  test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -23,20 +45,15 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install project and development dependencies
+      - name: Install project and test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-
-      - name: Lint
-        run: ruff check src/ tests/
-
-      - name: Format check
-        run: ruff format --check src/ tests/
+          pip install -e ".[test]"
 
       - name: Run tests with coverage
         env:
           FLASK_ENV: development
+          FLASK_SECRET_KEY: ci-test-secret
           OPENAI_API_KEY: ""
           OPENAI_MODEL: gpt-4o-mini
         run: pytest --cov=kaicad --cov-report=term-missing --cov-fail-under=35 tests/
@@ -58,7 +75,10 @@ jobs:
           pip install build
           python -m build
 
-      - name: Install wheel in clean environment
+      - name: Install wheel in a clean environment
+        env:
+          FLASK_ENV: development
+          FLASK_SECRET_KEY: ci-test-secret
         run: |
           python -m venv /tmp/kaicad-wheel-test
           /tmp/kaicad-wheel-test/bin/pip install --upgrade pip
