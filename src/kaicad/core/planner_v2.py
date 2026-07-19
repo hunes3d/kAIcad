@@ -22,9 +22,7 @@ the 1.27 mm schematic grid.
 """
 
 
-def _snap_to_grid(
-    x: float, y: float, grid: float = KICAD_GRID_MM
-) -> tuple[float, float]:
+def _snap_to_grid(x: float, y: float, grid: float = KICAD_GRID_MM) -> tuple[float, float]:
     """Return coordinates rounded to the nearest schematic grid point."""
     if grid <= 0:
         raise ValueError(f"Grid spacing must be positive; received {grid}")
@@ -158,14 +156,10 @@ def plan_from_prompt(
                 },
             },
         )
-        return _parse_plan(
-            getattr(response, "output_text", None), "Responses API", model
-        )
+        return _parse_plan(getattr(response, "output_text", None), "Responses API", model)
     except Exception as exc:
         responses_error = exc
-        logger.info(
-            "Responses API planning failed; trying Chat Completions", exc_info=True
-        )
+        logger.info("Responses API planning failed; trying Chat Completions", exc_info=True)
 
     try:
         completion = client.chat.completions.create(
