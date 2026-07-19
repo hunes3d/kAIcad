@@ -1,6 +1,7 @@
 """Smoke tests for the core package surfaces."""
 
 import os
+from unittest.mock import patch
 
 from kaicad.config.settings import Settings
 from kaicad.schema.plan import AddComponent, Label, Plan, Wire
@@ -63,9 +64,9 @@ def test_settings_round_trip_uses_persisted_values(tmp_path):
             openai_api_key="test-key",
             default_project="/test/path",
         )
-        settings.save()
-
-        loaded = Settings.load()
+        with patch("kaicad.config.settings.KEYRING_AVAILABLE", False):
+            settings.save()
+            loaded = Settings.load()
 
         assert loaded.openai_model == "gpt-4o"
         assert loaded.openai_temperature == 0.5
