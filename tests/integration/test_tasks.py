@@ -1,4 +1,4 @@
-"""Tests for tasks module."""
+"""Tests for KiCad command construction."""
 
 import tempfile
 from pathlib import Path
@@ -7,131 +7,118 @@ from unittest.mock import patch
 from kaicad.kicad.tasks import export_netlist, export_pdf, run_erc
 
 
-def test_run_erc():
-    """Test that run_erc calls kicad-cli with correct arguments."""
-    test_sch = Path("/test/schematic.kicad_sch")
-    expected_out = Path("/test/schematic.erc.txt")
-
-    with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-        run_erc(test_sch)
-
-        mock_run.assert_called_once_with(
-            ["kicad-cli", "sch", "erc", str(test_sch), "-o", str(expected_out), "--format", "report"], 
-            check=True, capture_output=True, text=True
-        )
+def assert_kicad_command(run_mock, expected_command):
+    run_mock.assert_called_once_with(
+        expected_command,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
-def test_export_netlist():
-    """Test that export_netlist calls kicad-cli with correct arguments."""
-    test_sch = Path("/test/circuit.kicad_sch")
-    expected_out = Path("/test/circuit.net")
+def test_run_erc_builds_expected_command():
+    schematic = Path("/test/schematic.kicad_sch")
+    expected_report = Path("/test/schematic.erc.txt")
 
-    with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-        export_netlist(test_sch)
+    with (
+        patch("kaicad.kicad.tasks.check_kicad_cli", return_value=(True, "9.0.0")),
+        patch("kaicad.kicad.tasks.subprocess.run") as run_mock,
+    ):
+        run_erc(schematic)
 
-        mock_run.assert_called_once_with(
-            ["kicad-cli", "sch", "export", "netlist", str(test_sch), "-o", str(expected_out)], 
-            check=True, capture_output=True, text=True
-        )
-
-
-def test_export_pdf():
-    """Test that export_pdf calls kicad-cli with correct arguments."""
-    test_sch = Path("/test/design.kicad_sch")
-    expected_out = Path("/test/design.pdf")
-
-    with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-        export_pdf(test_sch)
-
-        mock_run.assert_called_once_with(
-            ["kicad-cli", "sch", "export", "pdf", str(test_sch), "-o", str(expected_out)], 
-            check=True, capture_output=True, text=True
-        )
+    assert_kicad_command(
+        run_mock,
+        [
+            "kicad-cli",
+            "sch",
+            "erc",
+            str(schematic),
+            "-o",
+            str(expected_report),
+            "--format",
+            "report",
+        ],
+    )
 
 
-def test_run_erc_with_tempfile():
-    """Test run_erc with actual temporary file path."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_sch = Path(tmpdir) / "test.kicad_sch"
-        test_sch.touch()
+def test_export_netlist_builds_expected_command():
+    schematic = Path("/test/circuit.kicad_sch")
+    expected_netlist = Path("/test/circuit.net")
 
-        with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-            run_erc(test_sch)
+    with (
+        patch("kaicad.kicad.tasks.check_kicad_cli", return_value=(True, "9.0.0")),
+        patch("kaicad.kicad.tasks.subprocess.run") as run_mock,
+    ):
+        export_netlist(schematic)
 
-            # Verify output path construction
-            call_args = mock_run.call_args[0][0]
-            assert call_args[0] == "kicad-cli"
-            assert call_args[2] == "erc"
-            assert str(test_sch) in call_args
-            assert ".erc.txt" in call_args[5]
-
-
-def test_export_netlist_with_tempfile():
-    """Test export_netlist with actual temporary file path."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_sch = Path(tmpdir) / "circuit.kicad_sch"
-        test_sch.touch()
-
-        with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-            export_netlist(test_sch)
-
-            call_args = mock_run.call_args[0][0]
-            assert call_args[0] == "kicad-cli"
-            assert call_args[3] == "netlist"
-            assert ".net" in call_args[6]
+    assert_kicad_command(
+        run_mock,
+        [
+            "kicad-cli",
+            "sch",
+            "export",
+            "netlist",
+            str(schematic),
+            "-o",
+            str(expected_netlist),
+        ],
+    )
 
 
-def test_export_pdf_with_tempfile():
-    """Test export_pdf with actual temporary file path."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        test_sch = Path(tmpdir) / "design.kicad_sch"
-        test_sch.touch()
+def test_export_pdf_builds_expected_command():
+    schematic = Path("/test/design.kicad_sch")
+    expected_pdf = Path("/test/design.pdf")
 
-        with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-            export_pdf(test_sch)
+    with (
+        patch("kaicad.kicad.tasks.check_kicad_cli", return_value=(True, "9.0.0")),
+        patch("kaicad.kicad.tasks.subprocess.run") as run_mock,
+    ):
+        export_pdf(schematic)
 
-            call_args = mock_run.call_args[0][0]
-            assert call_args[0] == "kicad-cli"
-            assert call_args[3] == "pdf"
-            assert ".pdf" in call_args[6]
-
-
-def test_all_tasks_use_check_true():
-    """Test that all tasks use check=True to raise on kicad-cli errors (Bug #3 fix)."""
-    test_sch = Path("/test/test.kicad_sch")
-
-    with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-        run_erc(test_sch)
-        assert mock_run.call_args[1]["check"] is True
-        assert mock_run.call_args[1]["capture_output"] is True
-        assert mock_run.call_args[1]["text"] is True
-
-        export_netlist(test_sch)
-        assert mock_run.call_args[1]["check"] is True
-        assert mock_run.call_args[1]["capture_output"] is True
-        assert mock_run.call_args[1]["text"] is True
-
-        export_pdf(test_sch)
-        assert mock_run.call_args[1]["check"] is True
-        assert mock_run.call_args[1]["capture_output"] is True
-        assert mock_run.call_args[1]["text"] is True
+    assert_kicad_command(
+        run_mock,
+        [
+            "kicad-cli",
+            "sch",
+            "export",
+            "pdf",
+            str(schematic),
+            "-o",
+            str(expected_pdf),
+        ],
+    )
 
 
-def test_tasks_handle_different_extensions():
-    """Test that tasks correctly replace file extensions."""
-    # Test with .sch extension
-    old_sch = Path("/test/old_format.sch")
+def test_commands_replace_existing_file_extensions():
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        schematic = Path(temporary_directory) / "legacy.sch"
+        schematic.touch()
 
-    with patch("kaicad.kicad.tasks.subprocess.run") as mock_run:
-        run_erc(old_sch)
-        call_args = mock_run.call_args[0][0]
-        # Check that output has .erc.txt extension (path separators may vary by platform)
-        assert "old_format.erc.txt" in str(call_args)
+        with (
+            patch("kaicad.kicad.tasks.check_kicad_cli", return_value=(True, "9.0.0")),
+            patch("kaicad.kicad.tasks.subprocess.run") as run_mock,
+        ):
+            run_erc(schematic)
+            assert "legacy.erc.txt" in str(run_mock.call_args.args[0])
 
-        export_netlist(old_sch)
-        call_args = mock_run.call_args[0][0]
-        assert "old_format.net" in str(call_args)
+            export_netlist(schematic)
+            assert "legacy.net" in str(run_mock.call_args.args[0])
 
-        export_pdf(old_sch)
-        call_args = mock_run.call_args[0][0]
-        assert "old_format.pdf" in str(call_args)
+            export_pdf(schematic)
+            assert "legacy.pdf" in str(run_mock.call_args.args[0])
+
+
+def test_commands_raise_when_kicad_cli_is_unavailable():
+    schematic = Path("/test/design.kicad_sch")
+
+    with patch(
+        "kaicad.kicad.tasks.check_kicad_cli",
+        return_value=(False, "command not found"),
+    ):
+        for command in (run_erc, export_netlist, export_pdf):
+            try:
+                command(schematic)
+            except FileNotFoundError as error:
+                assert "command not found" in str(error)
+            else:
+                raise AssertionError(f"{command.__name__} did not reject a missing kicad-cli")

@@ -1,79 +1,91 @@
-"""Smoke tests for kAIcad sidecar"""
+"""Smoke tests for the core package surfaces."""
 
 import os
+from unittest.mock import patch
 
-from kaicad.schema.plan import AddComponent, Label, Plan, Wire
 from kaicad.config.settings import Settings
+from kaicad.schema.plan import AddComponent, Label, Plan, Wire
 
 
-def test_schema_validation():
-    """Test Plan schema accepts valid operations"""
-    plan_dict = {
-        "ops": [
-            {"op": "add_component", "ref": "R1", "symbol": "Device:R", "value": "1k", "at": [100, 100], "rot": 0},
-            {"op": "label", "net": "VCC", "at": [120, 100]},
-            {"op": "wire", "from": "R1:1", "to": "R2:2"},
-        ]
-    }
-    plan = Plan.model_validate(plan_dict)
+def test_schema_accepts_supported_operations():
+    plan = Plan.model_validate(
+        {
+            "ops": [
+                {
+                    "op": "add_component",
+                    "ref": "R1",
+                    "symbol": "Device:R",
+                    "value": "1k",
+                    "at": [100, 100],
+                    "rot": 0,
+                },
+                {"op": "label", "net": "VCC", "at": [120, 100]},
+                {"op": "wire", "from": "R1:1", "to": "R2:2"},
+            ]
+        }
+    )
+
     assert len(plan.ops) == 3
     assert isinstance(plan.ops[0], AddComponent)
     assert isinstance(plan.ops[1], Label)
     assert isinstance(plan.ops[2], Wire)
 
 
-def test_schema_serialization_uses_aliases():
-    """Test that serialization produces 'from' not 'from_'"""
+def test_schema_serialization_uses_wire_aliases():
     plan = Plan(ops=[Wire(op="wire", from_="R1:1", to="R2:2")])
+
     dumped = plan.model_dump(by_alias=True)
+
     assert "from" in dumped["ops"][0]
     assert "from_" not in dumped["ops"][0]
 
 
-def test_settings_persistence(tmp_path):
-    """Test settings can be saved and loaded"""
-    config_dir = tmp_path / ".kAIcad"
-    config_path = config_dir / "config.json"
-
-    # Monkey-patch the config path
+def test_settings_round_trip_uses_persisted_values(tmp_path):
     import kaicad.config.settings as settings_module
 
+    config_dir = tmp_path / ".kAIcad"
+    config_path = config_dir / "config.json"
     original_dir = settings_module.CONFIG_DIR
     original_path = settings_module.CONFIG_PATH
+    saved_environment = {
+        name: os.environ.get(name)
+        for name in ("OPENAI_MODEL", "OPENAI_TEMPERATURE", "OPENAI_API_KEY")
+    }
 
     try:
         settings_module.CONFIG_DIR = config_dir
         settings_module.CONFIG_PATH = config_path
+        for name in saved_environment:
+            os.environ.pop(name, None)
 
-        # Create and save settings
-        s = Settings(
-            openai_model="gpt-4o", openai_temperature=0.5, openai_api_key="test-key", default_project="/test/path"
+        settings = Settings(
+            openai_model="gpt-4o",
+            openai_temperature=0.5,
+            openai_api_key="test-key",
+            default_project="/test/path",
         )
-        s.save()
+        with patch("kaicad.config.settings.KEYRING_AVAILABLE", False):
+            settings.save()
+            loaded = Settings.load()
 
-        # Load and verify - clear env vars that might override
-        old_temp = os.environ.get("OPENAI_TEMPERATURE")
-        try:
-            os.environ.pop("OPENAI_TEMPERATURE", None)
-            s2 = Settings.load()
-            assert s2.openai_model == "gpt-4o"
-            assert s2.openai_temperature == 0.5
-            assert s2.openai_api_key == "test-key"
-        finally:
-            if old_temp is not None:
-                os.environ["OPENAI_TEMPERATURE"] = old_temp
-
+        assert loaded.openai_model == "gpt-4o"
+        assert loaded.openai_temperature == 0.5
+        assert loaded.openai_api_key == "test-key"
     finally:
         settings_module.CONFIG_DIR = original_dir
         settings_module.CONFIG_PATH = original_path
+        for name, value in saved_environment.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
-def test_imports():
-    """Test all main modules import without errors"""
-    from kaicad.ui.cli import main
+def test_primary_modules_import():
     from kaicad.core.planner import plan_from_prompt
-    from kaicad.ui.web.app import create_app
     from kaicad.core.writer import apply_plan
+    from kaicad.ui.cli import main
+    from kaicad.ui.web.app import create_app
 
     assert callable(main)
     assert callable(create_app)

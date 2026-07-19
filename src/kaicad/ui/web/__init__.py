@@ -1,5 +1,3 @@
-"""Flask web interface."""
+"""Flask web interface package."""
 
-from .app import *
-
-__all__ = ["app"]
+__all__: list[str] = []

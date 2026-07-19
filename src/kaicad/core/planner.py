@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 
 def _demo_plan() -> Plan:
+    """Return the explicit demo plan used by demos and tests only."""
     demo = {
         "plan_version": PLAN_SCHEMA_VERSION,
         "ops": [
@@ -21,41 +22,34 @@ def _demo_plan() -> Plan:
     return Plan.model_validate(demo)
 
 
+def _blocked_plan() -> Plan:
+    """Return a valid no-op plan when planning cannot be completed safely."""
+    return Plan(plan_version=PLAN_SCHEMA_VERSION, ops=[])
+
+
 def plan_from_prompt(prompt: str) -> PlanResult:
-    """Generate a Plan from a natural language prompt using OpenAI if available.
+    """Generate a validated plan from a natural-language prompt.
 
-    Fallbacks:
-    - If no OPENAI_API_KEY or any error occurs -> return a small demo plan.
-    - Attempts structured output via Responses API with json_schema; falls back to Chat Completions JSON mode.
-
-    Returns PlanResult with diagnostics for any warnings during planning.
-
-    Environment variables:
-    - OPENAI_API_KEY: Required for AI planning
-    - OPENAI_MODEL: Model name (default: gpt-5-mini)
-    - OPENAI_TEMPERATURE: Sampling temperature (default: 0.0)
-
-    Note: KAI_MODEL is deprecated, use OPENAI_MODEL instead
+    Planning fails closed. Missing credentials, unsupported models, malformed model
+    output, and API failures return an empty plan with an error diagnostic. A demo
+    circuit is never substituted for a user's request.
     """
     diagnostics = []
 
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        logger.warning("No OPENAI_API_KEY found, returning demo plan")
         diagnostics.append(
             Diagnostic(
                 stage="planner",
-                severity="warning",
-                message="No OPENAI_API_KEY set, using demo plan",
-                suggestion="Set OPENAI_API_KEY environment variable for AI-powered planning",
+                severity="error",
+                message="OPENAI_API_KEY is not configured; no plan was generated",
+                suggestion="Set OPENAI_API_KEY and retry. Use an explicit demo command for demo data.",
             )
         )
-        return PlanResult(plan=_demo_plan(), diagnostics=diagnostics)
+        return PlanResult(plan=_blocked_plan(), diagnostics=diagnostics)
 
-    # Choose model (env override supported, KAI_MODEL deprecated but still checked)
     model = os.getenv("OPENAI_MODEL") or os.getenv("KAI_MODEL", get_default_model())
 
-    # Warn if using deprecated KAI_MODEL
     if os.getenv("KAI_MODEL") and not os.getenv("OPENAI_MODEL"):
         diagnostics.append(
             Diagnostic(
@@ -66,7 +60,6 @@ def plan_from_prompt(prompt: str) -> PlanResult:
             )
         )
 
-    # Validate model supports JSON mode
     is_valid, error_msg = validate_model_for_json(model)
     if not is_valid:
         diagnostics.append(
@@ -77,128 +70,114 @@ def plan_from_prompt(prompt: str) -> PlanResult:
                 suggestion=f"Use a supported model like {get_default_model()}",
             )
         )
-        return PlanResult(plan=_demo_plan(), diagnostics=diagnostics)
+        return PlanResult(plan=_blocked_plan(), diagnostics=diagnostics)
 
-    # Get real model name (handles aliases like gpt-5-mini -> gpt-4o-mini)
     real_model = get_real_model_name(model)
-    if real_model != model:
-        logger.info(f"Using model: {model} (aliased to {real_model})")
-    else:
-        logger.info(f"Using model: {model}")
-
-    model = real_model  # Use real name for API calls
-
-    # Construct minimal JSON schema from Pydantic for structured output
+    logger.info("Using model: %s", real_model)
     schema = Plan.model_json_schema()
+    response_error = None
 
-    # Try Responses API with JSON schema first
     try:
         from openai import OpenAI  # type: ignore
 
         client = OpenAI(api_key=api_key)
         try:
             resp = client.responses.create(
-                model=model,
+                model=real_model,
                 input=[
                     {
                         "role": "system",
                         "content": (
                             "You are a KiCad schematic planning assistant. "
-                            "Given a user request for schematic edits, output ONLY a JSON object that matches the provided JSON schema exactly. "
-                            "Do not include explanations. Coordinates are in schematic units (mm-ish)."
+                            "Given a user request for schematic edits, output only a JSON object "
+                            "that matches the supplied schema. Do not include explanations."
                         ),
                     },
-                    {
-                        "role": "user",
-                        "content": prompt,
-                    },
+                    {"role": "user", "content": prompt},
                 ],
                 response_format={
                     "type": "json_schema",
-                    "json_schema": {
-                        "name": "kAIcadPlan",
-                        "schema": schema,
-                        "strict": True,
-                    },
+                    "json_schema": {"name": "kAIcadPlan", "schema": schema, "strict": True},
                 },
             )
-            # Extract text (SDK returns content[0].text in Responses API)
-            content = None
-            try:
-                # Newer SDK
-                content = resp.output_text  # type: ignore[attr-defined]
-            except Exception:
-                # Fallback parse
-                if hasattr(resp, "output") and resp.output and hasattr(resp.output[0], "content"):
-                    parts = resp.output[0].content
-                    if parts and hasattr(parts[0], "text"):
-                        content = parts[0].text
+            content = getattr(resp, "output_text", None)
+            if not content and getattr(resp, "output", None):
+                parts = getattr(resp.output[0], "content", None)
+                if parts:
+                    content = getattr(parts[0], "text", None)
             if not content:
                 raise RuntimeError("Empty response content from Responses API")
-            data = json.loads(content)
-            plan = Plan.model_validate(data)
+            plan = Plan.model_validate(json.loads(content))
             diagnostics.append(
                 Diagnostic(
                     stage="planner",
                     severity="info",
-                    message=f"Generated plan with {len(plan.ops)} operations using {model}",
+                    message=f"Generated plan with {len(plan.ops)} operations using {real_model}",
                 )
             )
             return PlanResult(plan=plan, diagnostics=diagnostics)
-        except Exception:
-            # Fall through to Chat Completions JSON mode
-            pass
-    except Exception:
-        # openai package old or not available; we'll try chat completions path
-        pass
+        except Exception as exc:
+            response_error = exc
+            logger.info("Responses API planning failed; trying Chat Completions", exc_info=True)
+    except Exception as exc:
+        response_error = exc
+        logger.info("OpenAI client initialization failed", exc_info=True)
 
-    # Try Chat Completions with JSON output
     try:
         from openai import OpenAI  # type: ignore
 
         client = OpenAI(api_key=api_key)
-        sys_prompt = (
-            "You are a KiCad schematic planning assistant. "
-            "Return ONLY a JSON object conforming to this schema: \n" + json.dumps(schema)
-        )
-
-        # Build completion parameters
         completion_params = {
-            "model": model,
+            "model": real_model,
             "messages": [
-                {"role": "system", "content": sys_prompt},
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a KiCad schematic planning assistant. Return only a JSON object "
+                        "conforming to this schema:\n" + json.dumps(schema)
+                    ),
+                },
                 {"role": "user", "content": prompt},
             ],
-            "response_format": {"type": "json_object"},  # models that support JSON mode
+            "response_format": {"type": "json_object"},
         }
-
-        # Only add temperature if explicitly set in environment (some models don't support it)
         temperature = os.getenv("OPENAI_TEMPERATURE")
         if temperature is not None:
             try:
                 completion_params["temperature"] = float(temperature)
             except ValueError:
-                pass
+                diagnostics.append(
+                    Diagnostic(
+                        stage="planner",
+                        severity="warning",
+                        message="OPENAI_TEMPERATURE is invalid and was ignored",
+                    )
+                )
 
         completion = client.chat.completions.create(**completion_params)
         content = completion.choices[0].message.content
-        data = json.loads(content)
-        plan = Plan.model_validate(data)
+        if not content:
+            raise RuntimeError("Empty response content from Chat Completions API")
+        plan = Plan.model_validate(json.loads(content))
         diagnostics.append(
             Diagnostic(
                 stage="planner",
                 severity="info",
-                message=f"Generated plan with {len(plan.ops)} operations using {model} (chat mode)",
+                message=f"Generated plan with {len(plan.ops)} operations using {real_model} (chat mode)",
             )
         )
         return PlanResult(plan=plan, diagnostics=diagnostics)
-    except Exception as e:
+    except Exception as exc:
+        logger.error("OpenAI planning failed", exc_info=True)
+        detail = str(exc)
+        if response_error is not None:
+            detail = f"Responses API: {response_error}; Chat Completions: {exc}"
         diagnostics.append(
             Diagnostic(
                 stage="planner",
-                severity="warning",
-                message=f"OpenAI API error, using demo plan: {e}",
-                suggestion="Check OPENAI_API_KEY and network connectivity",
+                severity="error",
+                message=f"OpenAI planning failed; no plan was generated: {detail}",
+                suggestion="Check credentials, model availability, network access, and API compatibility, then retry.",
             )
         )
-        return PlanResult(plan=_demo_plan(), diagnostics=diagnostics)
+        return PlanResult(plan=_blocked_plan(), diagnostics=diagnostics)

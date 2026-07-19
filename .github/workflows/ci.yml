@@ -2,67 +2,110 @@ name: CI
 
 on:
   push:
-    branches: [ main, dev ]
+    branches: [main, dev, "agent/**"]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
-  lint-and-test:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install development tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint maintained files
+        run: |
+          ruff check \
+            src/kaicad/core/planner.py \
+            src/kaicad/core/planner_v2.py \
+            tests/unit/test_planner.py \
+            tests/unit/test_planner_v2.py
+
+      - name: Check formatting of maintained files
+        run: |
+          ruff format --check \
+            src/kaicad/core/planner.py \
+            src/kaicad/core/planner_v2.py \
+            tests/unit/test_planner.py \
+            tests/unit/test_planner_v2.py
+
+  test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
-    
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
     steps:
-    - uses: actions/checkout@v4
-    
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
-      with:
-        python-version: ${{ matrix.python-version }}
-    
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install -r requirements-dev.txt
-        pip install -e .
-    
-    - name: Check for KiCad CLI (optional)
-      run: |
-        if command -v kicad-cli &> /dev/null; then
-          echo "✓ kicad-cli found: $(kicad-cli --version)"
-        else
-          echo "⚠️  kicad-cli not found - some tests will be skipped"
-        fi
-      continue-on-error: true
-    
-    - name: Lint with ruff
-      run: |
-        ruff check src/ tests/ || echo "⚠️ Linting failed (non-blocking)"
-      continue-on-error: true
-    
-    - name: Format check with ruff
-      run: |
-        ruff format --check src/ tests/ || echo "⚠️ Format check failed (non-blocking)"
-      continue-on-error: true
-    
-    - name: Type check with pyright (if available)
-      run: |
-        pip install pyright || true
-        pyright src/ || echo "⚠️ Type checking failed (non-blocking)"
-      continue-on-error: true
-    
-    - name: Run tests with coverage
-      run: |
-        pytest --cov=src/kaicad --cov-report=term-missing tests/ || echo "⚠️ Some tests failed (non-critical)"
-      continue-on-error: true
-      env:
-        FLASK_ENV: development
-        OPENAI_API_KEY: sk-test-dummy-key-for-ci
-        OPENAI_MODEL: gpt-4o-mini
-    
-    - name: Check coverage threshold
-      run: |
-        coverage report --fail-under=35 || echo "⚠️ Coverage below threshold"
-      continue-on-error: true
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install project and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+
+      - name: Run tests with coverage
+        env:
+          FLASK_ENV: development
+          FLASK_SECRET_KEY: ci-test-secret
+          OPENAI_API_KEY: ""
+          OPENAI_MODEL: gpt-4o-mini
+        run: |
+          pytest \
+            --junitxml="test-results-${{ matrix.python-version }}.xml" \
+            --cov=kaicad \
+            --cov-report=term-missing \
+            --cov-fail-under=35 \
+            tests/
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-python-${{ matrix.python-version }}
+          path: test-results-${{ matrix.python-version }}.xml
+          if-no-files-found: error
+
+  distribution-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build wheel and source distribution
+        run: |
+          python -m pip install --upgrade pip
+          pip install build
+          python -m build
+
+      - name: Install wheel in a clean environment
+        env:
+          FLASK_ENV: development
+          FLASK_SECRET_KEY: ci-test-secret
+        run: |
+          python -m venv /tmp/kaicad-wheel-test
+          /tmp/kaicad-wheel-test/bin/pip install --upgrade pip
+          /tmp/kaicad-wheel-test/bin/pip install dist/*.whl
+          /tmp/kaicad-wheel-test/bin/python -c "import kaicad.core.planner; import kaicad.core.planner_v2; import kaicad.ui.cli; import kaicad.ui.web.app"
+          /tmp/kaicad-wheel-test/bin/kaicad-cli --help
