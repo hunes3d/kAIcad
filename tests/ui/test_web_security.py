@@ -1,5 +1,6 @@
 """Security configuration tests for the Flask application."""
 
+import importlib
 import os
 from contextlib import contextmanager
 
@@ -25,12 +26,15 @@ def temporary_environment(values: dict[str, str | None]):
                 os.environ[name] = value
 
 
-def configure_fresh_app(flask_environment: str, secret_key: str | None):
-    import kaicad.ui.web.app as web_module
+def web_module():
+    return importlib.import_module("kaicad.ui.web.app")
 
+
+def configure_fresh_app(flask_environment: str, secret_key: str | None):
+    module = web_module()
     test_app = Flask(__name__)
-    previous_flag = web_module._app_configured
-    web_module._app_configured = False
+    previous_flag = module._app_configured
+    module._app_configured = False
     try:
         with temporary_environment(
             {
@@ -38,19 +42,18 @@ def configure_fresh_app(flask_environment: str, secret_key: str | None):
                 "FLASK_SECRET_KEY": secret_key,
             }
         ):
-            web_module._configure_security(test_app)
+            module._configure_security(test_app)
     finally:
-        web_module._app_configured = previous_flag
+        module._app_configured = previous_flag
 
     return test_app
 
 
 def test_production_requires_explicit_secret_key():
-    import kaicad.ui.web.app as web_module
-
+    module = web_module()
     test_app = Flask(__name__)
-    previous_flag = web_module._app_configured
-    web_module._app_configured = False
+    previous_flag = module._app_configured
+    module._app_configured = False
     try:
         with temporary_environment(
             {
@@ -59,9 +62,9 @@ def test_production_requires_explicit_secret_key():
             }
         ):
             with pytest.raises(RuntimeError, match="FLASK_SECRET_KEY"):
-                web_module._configure_security(test_app)
+                module._configure_security(test_app)
     finally:
-        web_module._app_configured = previous_flag
+        module._app_configured = previous_flag
 
 
 def test_development_generates_temporary_secret_key():
