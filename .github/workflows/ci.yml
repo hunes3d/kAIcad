@@ -56,7 +56,21 @@ jobs:
           FLASK_SECRET_KEY: ci-test-secret
           OPENAI_API_KEY: ""
           OPENAI_MODEL: gpt-4o-mini
-        run: pytest --cov=kaicad --cov-report=term-missing --cov-fail-under=35 tests/
+        run: |
+          pytest \
+            --junitxml="test-results-${{ matrix.python-version }}.xml" \
+            --cov=kaicad \
+            --cov-report=term-missing \
+            --cov-fail-under=35 \
+            tests/
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-python-${{ matrix.python-version }}
+          path: test-results-${{ matrix.python-version }}.xml
+          if-no-files-found: error
 
   distribution-smoke-test:
     runs-on: ubuntu-latest
